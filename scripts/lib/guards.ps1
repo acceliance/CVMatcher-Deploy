@@ -48,16 +48,38 @@ function Assert-Instance([string]$Fqdn, $HostCfg, $AppCfg, [switch]$Production) 
         if (-not $AppCfg[$k] -or $AppCfg[$k] -like "__*") { Fail "$k manquant" }
     }
     $profiles = @(("$($AppCfg.COMPOSE_PROFILES)") -split ',' | Where-Object { $_ })
+    # noms alignés sur la stack de développement (2026-12-02) : une configuration non migrée serait ignorée en silence
+    $renamed = @{ FILE_QUOTA_GB = "STORAGE_QUOTA_GB"; METRICS_ALLOWED_IPS = "METRICS_ALLOW"; NEO4J_HEAP = "NEO4J_HEAP_MAX_SIZE"
+        NEO4J_PAGECACHE = "NEO4J_PAGECACHE_SIZE"; OAUTH2_OIDC_ISSUER_URL = "OAUTH2_ISSUER_URL" }
+    foreach ($k in $renamed.Keys) { if ($AppCfg.Contains($k)) { Fail "$k renommé $($renamed[$k]) : mettre la configuration à jour" } }
+    foreach ($k in "OAUTH2_REDIRECT_URL", "THEME_EXTRACTION_ALLOWED") { if ($AppCfg.Contains($k)) { Warn "$k n'est plus lu (redirection = PUBLIC_URL/oauth2/callback) : à retirer" } }
 
+    # Identité toujours fédérée : le mode standalone (comptes locaux, sans OAuth pour les agents) est retiré
+    if ($AppCfg.AUTH_MODE -notin "keycloak", "office365", "google") {
+        Fail "AUTH_MODE=$($AppCfg.AUTH_MODE) refusé : keycloak, office365 ou google (standalone est retiré)"
+    }
+    if ($AppCfg["BREAKGLASS_LOGIN"] -eq "true") {
+        Warn "BREAKGLASS_LOGIN=true : connexion de SECOURS, l'IdP est contourné ; à remettre à false dès l'IdP rétabli"
+    }
     # OIDC
     if ($AppCfg.AUTH_MODE -in "office365", "google") {
         foreach ($k in "OAUTH2_CLIENT_ID", "OAUTH2_CLIENT_SECRET", "OAUTH2_COOKIE_SECRET", "OAUTH2_ALLOWED_DOMAINS") {
             if (-not $AppCfg[$k]) { Fail "$k requis en $($AppCfg.AUTH_MODE)" }
         }
-        if ($AppCfg.AUTH_MODE -eq "office365" -and -not $AppCfg.OAUTH2_OIDC_ISSUER_URL) { Fail "OAUTH2_OIDC_ISSUER_URL requis en office365" }
-        if ($AppCfg.OAUTH2_REDIRECT_URL -ne "https://$Fqdn/oauth2/callback") { Fail "OAUTH2_REDIRECT_URL doit valoir https://$Fqdn/oauth2/callback" }
+        if ($AppCfg.AUTH_MODE -eq "office365" -and -not $AppCfg["OAUTH2_ISSUER_URL"]) { Fail "OAUTH2_ISSUER_URL requis en office365" }
         if ($AppCfg.OAUTH2_ALLOWED_DOMAINS -eq "*") { Fail "OAUTH2_ALLOWED_DOMAINS=* refusé" }
         if ("federated" -notin $profiles) { Fail "le profil federated est requis en $($AppCfg.AUTH_MODE)" }
+    }
+    # Keycloak embarqué : annuaire de l'instance (OAUTH2_ALLOWED_DOMAINS=* admis), émetteur sur le domaine public
+    if ($AppCfg.AUTH_MODE -eq "keycloak") {
+        foreach ($k in "OAUTH2_CLIENT_ID", "OAUTH2_CLIENT_SECRET", "OAUTH2_COOKIE_SECRET", "KEYCLOAK_DB_PASSWORD", "KEYCLOAK_SERVICE_CLIENT_SECRET", "OAUTH2_LOGIN_URL", "OAUTH2_REDEEM_URL", "OAUTH2_OIDC_JWKS_URL") {
+            if (-not $AppCfg[$k]) { Fail "$k requis en keycloak" }
+        }
+        if ($AppCfg["OAUTH2_ISSUER_URL"] -ne "https://$Fqdn/auth/realms/cvmatcher") { Fail "OAUTH2_ISSUER_URL doit valoir https://$Fqdn/auth/realms/cvmatcher" }
+        if ("federated" -notin $profiles -or "keycloak" -notin $profiles) { Fail "les profils federated et keycloak sont requis en keycloak" }
+        # la MFA se pilote dans l'application (ADR-28) : KEYCLOAK_MFA est retiré
+        if ($AppCfg.Contains("KEYCLOAK_MFA")) { Fail "KEYCLOAK_MFA est retiré : imposer la MFA depuis Administration > Utilisateurs (ADR-28)" }
+        if ($AppCfg["KEYCLOAK_ADMIN_PASSWORD"]) { Warn "KEYCLOAK_ADMIN_PASSWORD présent : à retirer de la configuration après le premier démarrage" }
     }
     # stockage S3 et SeaweedFS
     if ($AppCfg.FILE_STORE -eq "s3" -and -not $AppCfg.S3_ENDPOINT) { Fail "FILE_STORE=s3 sans S3_ENDPOINT" }
@@ -75,6 +97,14 @@ function Assert-Instance([string]$Fqdn, $HostCfg, $AppCfg, [switch]$Production) 
     }
     if ($AppCfg.AI_EGRESS_ALLOWED -eq "false" -and ($AppCfg.MCP_ENABLED -eq "true" -or $AppCfg.A2A_ENABLED -eq "true")) {
         Confirm-Explicit "AI_EGRESS_ALLOWED=false avec des agents actifs : des données peuvent sortir par les agents (EF-173)"
+    }
+    # jetons OAuth sur MCP / A2A : une configuration incomplète laisse OAuth désactivé (l'API le signale au démarrage)
+    if ($AppCfg["MCP_OAUTH_ISSUER"]) {
+        if (-not $AppCfg["MCP_OAUTH_AUDIENCE"]) { Fail "MCP_OAUTH_ISSUER sans MCP_OAUTH_AUDIENCE : un jeton destiné à une autre API serait accepté" }
+        if ("$($AppCfg["MCP_OAUTH_RESOURCE"])" -notmatch ('^https://' + [regex]::Escape($Fqdn) + '(/|$)')) {
+            Fail "MCP_OAUTH_RESOURCE doit être l'URL publique https://$Fqdn/api/mcp"
+        }
+        if (-not $AppCfg["MCP_OAUTH_SCOPES"]) { Warn "MCP_OAUTH_SCOPES vide : tout jeton de l'audience est accepté, quelle que soit sa portée" }
     }
     # thème
     foreach ($h in (("$($AppCfg.THEME_ASSET_HOSTS)") -split '[,\s]+' | Where-Object { $_ })) {

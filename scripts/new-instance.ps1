@@ -11,7 +11,9 @@ param(
     [Parameter(Mandatory)] [string]$Customer,
     [Parameter(Mandatory)] [string]$AdminIp,
     [string]$CustomerIps = "",
-    [ValidateSet("standalone", "office365", "google")] [string]$AuthMode = "standalone",
+    # fournisseur d'identité, toujours fédéré (le mode standalone est retiré) : keycloak = Keycloak embarqué
+    [ValidateSet("keycloak", "office365", "google")] [string]$AuthMode = "keycloak",
+    # keycloak : MFA imposée à tous (required) ou laissée à chacun (optional)
     [string]$OidcTenant = "",
     [string]$AllowedDomains = "",
     [string]$Tag = "latest",
@@ -23,12 +25,16 @@ param(
 $dir = Join-Path $script:InstancesRoot $Fqdn
 if (Test-Path $dir) { Fail "l'instance existe déjà : $dir" }
 if ($AuthMode -eq "office365" -and -not $OidcTenant) { Fail "-OidcTenant requis en office365" }
-if ($AuthMode -ne "standalone" -and -not $AllowedDomains) { Fail "-AllowedDomains requis en OIDC" }
+# Keycloak embarqué : l'annuaire est celui de l'instance, les comptes y sont créés par l'administrateur
+if ($AuthMode -eq "keycloak" -and -not $AllowedDomains) { $AllowedDomains = "*" }
+if (-not $AllowedDomains) { Fail "-AllowedDomains requis en $AuthMode" }
 New-Item -ItemType Directory -Path $dir | Out-Null
 $tpl = Join-Path $script:RepoRoot "instances/_template"
 $slug = ($Fqdn -split '\.')[0]
 $profiles = @()
-if ($AuthMode -ne "standalone") { $profiles += "federated" }
+$profiles += "federated"
+if ($AuthMode -eq "keycloak") { $profiles += "keycloak" }
+$kc = $AuthMode -eq "keycloak"
 $s3 = @{ endpoint = ""; bucket = ""; access = ""; secret = "" }
 if ($FileStore -eq "s3") {
     if ($S3Target -eq "seaweedfs") {
@@ -45,7 +51,18 @@ $values = @{
     "__FQDN__" = $Fqdn; "__ADMIN_IP__" = $AdminIp; "__CUSTOMER_IPS__" = $CustomerIps; "__TAG__" = $Tag; "__SLUG__" = $slug
     "__PROFILES__" = ($profiles -join ","); "__AUTH_MODE__" = $AuthMode
     "__OAUTH2_PROVIDER__" = $(if ($AuthMode -eq "google") { "google" } else { "oidc" })
-    "__OAUTH2_ISSUER__" = $(if ($AuthMode -eq "office365") { "https://login.microsoftonline.com/$OidcTenant/v2.0" } else { "" })
+    "__OAUTH2_ISSUER__" = $(if ($AuthMode -eq "office365") { "https://login.microsoftonline.com/$OidcTenant/v2.0" }
+        elseif ($kc) { "https://$Fqdn/auth/realms/cvmatcher" } else { "" })
+    "__OAUTH2_CLIENT_ID__" = $(if ($kc) { "cvmatcher-web" } else { "" })
+    "__OAUTH2_CLIENT_SECRET__" = $(if ($kc) { New-Secret 32 -UrlSafe } else { "" })
+    "__OIDC_GROUP_ROLES__" = $(if ($kc) { "cvmatcher-administrator=administrator;cvmatcher-steward=steward;cvmatcher-recruiter=recruiter;cvmatcher-business-manager=business_manager;cvmatcher-visitor=visitor" } else { "" })
+    "__KC_ADMIN_PASSWORD__" = $(if ($kc) { New-Secret 24 } else { "" })
+    "__KC_DB_PASSWORD__" = $(if ($kc) { New-Secret 24 } else { "" })
+    "__KC_SERVICE_SECRET__" = $(if ($kc) { New-Secret 32 -UrlSafe } else { "" })
+    "__KC_SKIP_DISCOVERY__" = $(if ($kc) { "true" } else { "" })
+    "__KC_LOGIN_URL__" = $(if ($kc) { "https://$Fqdn/auth/realms/cvmatcher/protocol/openid-connect/auth" } else { "" })
+    "__KC_REDEEM_URL__" = $(if ($kc) { "http://keycloak:8080/auth/realms/cvmatcher/protocol/openid-connect/token" } else { "" })
+    "__KC_JWKS_URL__" = $(if ($kc) { "http://keycloak:8080/auth/realms/cvmatcher/protocol/openid-connect/certs" } else { "" })
     "__ALLOWED_DOMAINS__" = $AllowedDomains
     "__SECRET_NEO4J__" = (New-Secret 24); "__SECRET_SESSION__" = (New-Secret 48)
     "__SECRET_FERNET__" = (New-Secret 32 -UrlSafe); "__SECRET_OAUTH2_COOKIE__" = (New-Secret 32 -UrlSafe)
@@ -61,4 +78,8 @@ foreach ($pair in @(@("config.env.example", "config.env"), @("config.app.env.exa
 New-Item -ItemType Directory -Path (Join-Path $dir "branding") | Out-Null
 Write-Host "instance créée : $dir"
 Write-Host "secrets générés dans config.app.env (non versionné) : à verser au coffre de l'instance"
-if ($AuthMode -ne "standalone") { Write-Host "OIDC : déclarer https://$Fqdn/oauth2/callback dans l'IdP, puis renseigner OAUTH2_CLIENT_ID et OAUTH2_CLIENT_SECRET" }
+if ($kc) {
+    Write-Host "Keycloak : realm cvmatcher importé au premier démarrage ; retirer KEYCLOAK_ADMIN_PASSWORD ensuite"
+    Write-Host "MFA : à imposer depuis CVMatcher, Administration > Utilisateurs > MFA obligatoire pour tous"
+    Write-Host "           de config.app.env une fois l'instance démarrée ; personnes à créer dans la console Keycloak (« Email vérifié »)"
+} else { Write-Host "OIDC : déclarer https://$Fqdn/oauth2/callback dans l'IdP, puis renseigner OAUTH2_CLIENT_ID et OAUTH2_CLIENT_SECRET" }

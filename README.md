@@ -204,6 +204,8 @@ Le matching qui fait la différence, en **trois étages** pour concilier précis
   confirmés sont disponibles pour cette mission ? »).
 - Protocole **A2A** : déléguez une tâche entière (« trouve et score les 10 meilleurs candidats pour la fiche X »).
 - Clés d'agent individuelles, portées et rôle, données **pseudonymisées par défaut**, limitation de débit et audit.
+- Ou, à côté des clés, la **connexion de votre organisation** (Entra ID, Google, Keycloak) : chaque utilisateur
+  connecte son client MCP avec son propre compte, son rôle s'applique (jetons d'accès OAuth 2.1).
 
 ### 👥 12. Utilisateurs et rôles
 
@@ -249,7 +251,7 @@ publiques sur Docker Hub (`acceliance/cvmatcher-{app,web,docproc}`) et se télé
 
 | Dossier | Contenu |
 |---|---|
-| [`kit/compose/`](kit/compose/) | Compose de production (pull uniquement) et `.env.example` ; profils optionnels `federated` (OIDC), `vectors-qdrant`, `files-seaweedfs`, `local-llm` |
+| [`kit/compose/`](kit/compose/) | Compose de production (pull uniquement) et `.env.example` ; profils `federated` (OIDC, toujours requis), `keycloak` (défaut), et optionnels `vectors-qdrant`, `files-seaweedfs`, `local-llm` |
 | [`kit/ubuntu/`](kit/ubuntu/) | Provisioning de la VM (`provision.sh` enchaîne 00 à 09), démarrage (`deploy-app.sh`), sauvegarde et restauration |
 | [`instances/_template/`](instances/_template/) | Gabarit de fiche d'instance ; `new-instance.ps1` crée `instances/<fqdn>/`. Exemple de journal rempli : [`notes.exemple.md`](instances/_template/notes.exemple.md) |
 | [`licensing/`](licensing/README.md) | Dépôt de la licence remise par Acceliance |
@@ -268,7 +270,8 @@ publiques sur Docker Hub (`acceliance/cvmatcher-{app,web,docproc}`) et se télé
 | `cvmatcher-worker` | Traitements IA asynchrones, génération des documents |
 | `cvmatcher-docproc` | Analyse des PDF et OCR, **sur un réseau interne sans accès extérieur** |
 | `neo4j` | Magasin unique : graphe, données métier et index vectoriel |
-| `oauth2-proxy` | *Profil `federated`* : authentification Entra ID ou Google |
+| `oauth2-proxy` | *Profil `federated`*, toujours requis : authentification Keycloak, Entra ID ou Google |
+| `keycloak`, `keycloak-db` | *Profil `keycloak`* (mode par défaut) : fournisseur d'identité embarqué, avec MFA, quand le client n'a ni Microsoft 365 ni Google |
 | `qdrant` | *Profil `vectors-qdrant`* : index vectoriel dédié pour les très gros viviers |
 | `seaweedfs` | *Profil `files-seaweedfs`* : stockage S3 dans l'instance |
 | `local-llm` | *Profil `local-llm`* : LLM local (Ollama), GPU optionnel |
@@ -290,16 +293,19 @@ sauvegarde nocturne, et en option Cockpit pour l'administration web.
 ### Étape 1 — Créer la fiche d'instance
 
 ```powershell
-./scripts/new-instance.ps1 cv.client.fr -Customer "Client SA" -AdminIp 203.0.113.10 -AuthMode standalone
+./scripts/new-instance.ps1 cv.client.fr -Customer "Client SA" -AdminIp 203.0.113.10 -AuthMode keycloak
 ```
 
 Le script crée `instances/cv.client.fr/` à partir du gabarit et **génère des secrets aléatoires** propres à
-l'instance. Options utiles :
+l'instance. L'authentification passe **toujours par un fournisseur d'identité** (Keycloak embarqué, Entra ID ou
+Google) : il n'y a plus de comptes à mot de passe local, sauf le mot de passe de secours des administrateurs
+(voir « Connexion de secours »). Options utiles :
 
 | Option | Effet |
 |---|---|
 | `-AdminIp` | Seule adresse autorisée en SSH (et sur Cockpit) |
 | `-CustomerIps` | Adresses autorisées en HTTPS ; vide = ouvert à tous |
+| `-AuthMode keycloak` (défaut) | Keycloak embarqué : annuaire de l'instance, MFA pilotée par CVMatcher, OAuth des agents |
 | `-AuthMode office365 -OidcTenant <id> -AllowedDomains client.fr` | Authentification Entra ID ; `google` pour Google Workspace |
 | `-FileStore s3 -S3Target seaweedfs` | Fichiers sur un S3 interne à l'instance ; `hosting` pour le S3 de votre hébergeur |
 | `-Tag` | Version des images : `latest` par défaut ; un tag versionné (ex. `v37-86577d8`) fige la version |
@@ -345,7 +351,9 @@ Chaque étape peut être rejouée seule, par exemple `-Stage app`. `-WhatIf` mon
 
 Ouvrez `https://cv.client.fr` :
 
-1. Créez le **premier compte** : il devient `administrator`.
+1. Connectez-vous par le fournisseur d'identité (avec Keycloak : créez d'abord votre compte dans la console, voir
+   plus bas), puis créez le **premier compte** : il devient `administrator`. Le mot de passe saisi devient votre
+   **mot de passe de secours**.
 2. **Administration ▸ Licence** : déposez `instance.lic` ([détails](licensing/README.md)).
 3. **Administration ▸ IA** : créez vos connexions, affectez les slots, fixez le budget. Pour adapter les prompts
    (**Administration ▸ Prompts**), appuyez-vous sur le générateur [MasterPrompter](https://masterprompter.acceliance.fr).
@@ -367,6 +375,74 @@ Ouvrez `https://cv.client.fr` :
 
 En production, configurez une **copie externe chiffrée** des sauvegardes (`BACKUP_REMOTE`, `BACKUP_AGE_RECIPIENT` dans
 `config.env`).
+
+### Connecter les agents avec le compte de chaque utilisateur (OAuth 2.1)
+
+Par défaut, MCP (`/api/mcp`, `/api/mcp/rw`) et A2A (`/api/a2a`) n'acceptent que les **clés d'agent** créées dans
+Administration ▸ MCP. Vous pouvez accepter **en plus** les jetons d'accès émis par le fournisseur d'identité de
+votre organisation : chaque personne connecte son client (Claude, Copilot…) avec son propre compte, et CVMatcher
+applique le rôle de ce compte. Les clés existantes continuent de fonctionner, inchangées.
+
+1. **Entra ID** : créez une inscription d'application, exposez une portée `mcp.access` (`api://<app-id>/mcp.access`)
+   et mettez `requestedAccessTokenVersion` à `2` dans le manifeste. Entra n'offre pas d'inscription dynamique de
+   client : notez l'identifiant client, il se saisit dans les réglages du connecteur MCP de chaque client.
+2. Dans `config.app.env` (ou `.env` du kit), décommentez et renseignez `MCP_OAUTH_ISSUER`
+   (`https://login.microsoftonline.com/<tenant-id>/v2.0`), `MCP_OAUTH_AUDIENCE`, `MCP_OAUTH_RESOURCE`
+   (`https://<fqdn>/api/mcp`) et `MCP_OAUTH_SCOPES`. Laisser `MCP_OAUTH_ISSUER` vide désactive OAuth.
+3. Redéployez (`./scripts/deploy.ps1 <fqdn>` ou `./scripts/upgrade.ps1 <fqdn>`) : les contrôles refusent une
+   configuration sans audience ou dont la ressource n'est pas l'URL publique de l'instance.
+4. Vérifiez : `https://<fqdn>/.well-known/oauth-protected-resource/api/mcp` renvoie l'émetteur, et
+   Administration ▸ MCP / A2A affiche la carte « Jetons d'accès OAuth » (lecture seule).
+
+Règles : l'adresse portée par le jeton doit être un **compte CVMatcher actif** (sinon `403 ACCOUNT_UNKNOWN`) ; les
+outils d'écriture de `/mcp/rw` suivent le rôle du compte ; l'identité des candidats suit aussi ce **rôle**, comme dans
+l'interface (pseudonymisée pour `visitor`). Ces données partent vers le fournisseur LLM du client de l'utilisateur :
+inscrivez ce transfert au **registre de traitement** avant d'activer OAuth. La fonction exige des **images construites depuis
+une version de l'application qui prend en charge OAuth** : avec des images antérieures, ces variables sont ignorées.
+
+**API REST.** Avec `API_OAUTH_ENABLED=true`, les mêmes jetons sont acceptés sur `/api` (`Authorization: Bearer`) :
+un script ou une intégration agit exactement comme la personne dans l'interface, avec son rôle. Métadonnées :
+`https://<fqdn>/.well-known/oauth-protected-resource/api`.
+
+### Keycloak embarqué et MFA (`AUTH_MODE=keycloak`, mode par défaut)
+
+Pour un client sans Microsoft 365 ni Google, l'instance embarque **Keycloak** : connexion de l'interface,
+double authentification (TOTP) et jetons OAuth des agents et de l'API, sur le même domaine (`https://<fqdn>/auth`).
+
+1. `new-instance.ps1 -AuthMode keycloak` (défaut) renseigne `config.app.env` : `AUTH_MODE=keycloak`,
+   `COMPOSE_PROFILES=federated,keycloak`, mots de passe `KEYCLOAK_ADMIN_PASSWORD` et `KEYCLOAK_DB_PASSWORD`,
+   `OAUTH2_CLIENT_SECRET` (aussi secret du client `cvmatcher-web` du realm) et `KEYCLOAK_SERVICE_CLIENT_SECRET`
+   (compte de service `cvmatcher-admin`, avec lequel l'application pilote la MFA).
+2. Déployez : le realm `cvmatcher` est importé au premier démarrage (clients `cvmatcher-web` et `cvmatcher-mcp`,
+   groupes `cvmatcher-<rôle>`) et le compte de service créé. Retirez ensuite `KEYCLOAK_ADMIN_PASSWORD` de la
+   configuration (le compte de service est conservé ; son secret n'est réaligné que si le mot de passe est fourni).
+3. Créez les personnes dans la console Keycloak (tunnel SSH vers `127.0.0.1:8191/auth/admin`, jamais publiée), en
+   cochant « Email vérifié », et dans CVMatcher avec la même adresse — ou laissez `OIDC_GROUP_ROLES` créer les
+   comptes CVMatcher à partir des groupes `cvmatcher-<rôle>` (mettez alors aussi le premier administrateur dans
+   `cvmatcher-administrator` : une personne sans groupe reconnu est désactivée).
+4. MFA (ADR-28) : Keycloak garde les personnes, leurs mots de passe et leurs groupes ; la MFA s'administre dans
+   CVMatcher, qui la stocke, et Keycloak l'applique à la connexion. Chacun l'active depuis **Mon compte** (Keycloak
+   fait configurer l'application d'authentification à la connexion suivante) ; l'administrateur, depuis
+   **Administration ▸ Utilisateurs**, l'exige pour une personne, l'impose à tous (« MFA obligatoire pour tous »,
+   parcours `browser-mfa` du realm) et réinitialise celle d'une personne qui a perdu son appareil. À faire dès la
+   première connexion d'une instance de production. Un changement de MFA fait dans la console Keycloak est défait
+   par le worker en 5 minutes au plus.
+5. Agents et API : donnez l'identifiant client `cvmatcher-mcp` aux clients MCP ; leurs jetons portent
+   `aud=cvmatcher-api`.
+
+La base PostgreSQL de Keycloak (comptes, authentificateurs) est sauvegardée et restaurée avec l'instance
+(`keycloak.dump`). Comme OAuth, ce mode exige des images construites depuis une version qui le prend en charge.
+
+### Connexion de secours (`BREAKGLASS_LOGIN`)
+
+Si le fournisseur d'identité est indisponible (panne Keycloak, locataire Microsoft inaccessible), un administrateur
+reprend la main avec son **mot de passe de secours** :
+
+1. Le mot de passe de secours se pose **à l'avance** : à l'amorçage (premier compte), ou dans Administration ▸
+   Utilisateurs ▸ **Mot de passe de secours** (comptes `administrator` seulement).
+2. En panne : `BREAKGLASS_LOGIN=true` dans `config.app.env`, puis `./scripts/deploy.ps1 <fqdn> -Stage config,app`. L'edge
+   contourne l'IdP, l'application affiche un formulaire de connexion et un bandeau « Connexion de secours active ».
+3. Dès l'IdP rétabli : `BREAKGLASS_LOGIN=false` et redéploiement. Les contrôles du kit signalent un secours actif.
 
 ### Règles du kit
 

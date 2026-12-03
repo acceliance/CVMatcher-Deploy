@@ -24,5 +24,10 @@ for vol in app-data qdrant-data seaweed-data; do
     docker run --rm -v "${project}_${vol}:/v" -v "$src:/b:ro" alpine:3.20 sh -c "rm -rf /v/* && tar -C /v -xzf /b/${vol}.tgz"
   fi
 done
+if [ -f "$src/keycloak.dump" ]; then
+  # base Keycloak : remplacée par le dump (comptes, sessions, authentificateurs MFA)
+  docker compose --profile keycloak up -d --wait keycloak-db
+  docker compose exec -T keycloak-db pg_restore -U keycloak -d keycloak --clean --if-exists --no-owner < "$src/keycloak.dump"
+fi
 docker compose up -d
 echo "restauration chargée ; lancer la vérification : Administration ▸ Maintenance ▸ Vérification après restauration"

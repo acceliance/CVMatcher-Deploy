@@ -2,8 +2,14 @@
 # Copiée dans /opt/cvmatcher par kit/ubuntu/08-stage-app.sh ; variables dans /opt/cvmatcher/.env (hors git).
 # Surcharge propre à l'instance (facultative) : /opt/cvmatcher/docker-compose.override.yaml, chargée automatiquement.
 #
+# Alignée sur la stack de développement (cvmatcher/docker-compose.yaml) : mêmes services, variables et valeurs par
+# défaut. Écarts propres à la production seulement : images au lieu de build, secrets obligatoires, COOKIE_SECURE=true,
+# port 8090 derrière Apache, journaux limités, redémarrage et durcissement, aucun identifiant de développement.
+# Pas de `name:` : le nom du projet vient du dossier (/opt/cvmatcher), dont dépendent les volumes et les sauvegardes.
+#
 # Profils optionnels :
-#   federated        oauth2-proxy (AUTH_MODE=office365 | google)
+#   federated        oauth2-proxy (AUTH_MODE=keycloak | office365 | google) : toujours requis
+#   keycloak         Keycloak embarqué et sa base (AUTH_MODE=keycloak, avec federated) : ./keycloak/ copié par 08-stage-app.sh
 #   vectors-qdrant   index vectoriel Qdrant (VECTOR_BACKEND=qdrant, ADR-07)
 #   files-seaweedfs  stockage objet S3 local (FILE_STORE=s3, ADR-23)
 #   local-llm        LLM local compatible OpenAI (Ollama), pour les clients sans sortie réseau IA
@@ -19,51 +25,89 @@ x-hardening: &hardening
   restart: unless-stopped
 
 x-app-env: &app-env
-  PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL obligatoire (https://<fqdn>)}
-  INSTANCE_FQDN: ${INSTANCE_FQDN:?INSTANCE_FQDN obligatoire}
-  NEO4J_URI: bolt://neo4j:7687
-  NEO4J_USER: neo4j
+  # Variables lues dans .env ; vide = valeur par défaut du code (core/settings.py).
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
+  NEO4J_USER: ${NEO4J_USER:-neo4j}
   NEO4J_PASSWORD: ${NEO4J_PASSWORD:?NEO4J_PASSWORD obligatoire}
+  NEO4J_DATABASE: ${NEO4J_DATABASE:-}
   SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET obligatoire}
   # première clé : chiffrement ; suivantes : déchiffrement seul pendant une rotation (§4.6)
   DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?DATA_ENCRYPTION_KEY obligatoire}${DATA_ENCRYPTION_KEY_PREVIOUS:+,${DATA_ENCRYPTION_KEY_PREVIOUS}}
-  SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
-  COOKIE_SECURE: "true"
-  AUTH_MODE: ${AUTH_MODE:-standalone}
+  SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-}
+  # fournisseur d'identité : keycloak (défaut, profils federated + keycloak) | office365 | google
+  AUTH_MODE: ${AUTH_MODE:-keycloak}
+  # connexion de secours : IdP contourné, mots de passe locaux des administrateurs (à n'activer qu'en panne d'IdP)
+  BREAKGLASS_LOGIN: ${BREAKGLASS_LOGIN:-false}
+  COOKIE_SECURE: "true"                       # production : HTTPS de bout en bout (Apache TLS devant)
   OIDC_GROUP_ROLES: ${OIDC_GROUP_ROLES:-}
-  DOCPROC_URL: http://cvmatcher-docproc:8000
-  AI_EGRESS_ALLOWED: ${AI_EGRESS_ALLOWED:-true}
-  AI_MAX_RETRIES: ${AI_MAX_RETRIES:-2}
-  UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-10}
-  UPLOAD_MAX_FILES: ${UPLOAD_MAX_FILES:-200}
-  STORAGE_QUOTA_GB: ${FILE_QUOTA_GB:-200}
-  THEME_ASSET_HOSTS: ${THEME_ASSET_HOSTS:-}
-  THEME_EXTRACTION_ALLOWED: ${THEME_EXTRACTION_ALLOWED:-true}
+  # AUTH_MODE=keycloak : la déconnexion ferme aussi la session Keycloak ; Administration ▸ Utilisateurs renvoie à la
+  # console d'administration de Keycloak (hôte seulement, jamais publique)
+  KEYCLOAK_REALM: ${KEYCLOAK_REALM:-}
+  KEYCLOAK_CLIENT_ID: ${OAUTH2_CLIENT_ID:-}
+  KEYCLOAK_ADMIN_URL: http://127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8191}/auth
+  # AUTH_MODE=keycloak : MFA pilotée par l'application (ADR-28) avec le compte de service cvmatcher-admin
+  KEYCLOAK_URL: http://keycloak:8080/auth
+  KEYCLOAK_SERVICE_CLIENT_SECRET: ${KEYCLOAK_SERVICE_CLIENT_SECRET:-}
   FILE_STORE: ${FILE_STORE:-local}
+  # production : aucun identifiant S3 par défaut
   S3_ENDPOINT: ${S3_ENDPOINT:-}
   S3_BUCKET: ${S3_BUCKET:-}
-  S3_REGION: ${S3_REGION:-us-east-1}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-}
-  VECTOR_BACKEND: ${VECTOR_BACKEND:-neo4j}
-  QDRANT_URL: http://qdrant:6333
-  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+  S3_REGION: ${S3_REGION:-}
+  UPLOAD_MAX_MB: ${UPLOAD_MAX_MB:-}
+  UPLOAD_MAX_FILES: ${UPLOAD_MAX_FILES:-}
+  STORAGE_QUOTA_GB: ${STORAGE_QUOTA_GB:-}
+  DOCPROC_URL: ${DOCPROC_URL:-http://cvmatcher-docproc:8000}
+  DOCPROC_TIMEOUT_S: ${DOCPROC_TIMEOUT_S:-}
+  AI_EGRESS_ALLOWED: ${AI_EGRESS_ALLOWED:-true}
+  AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
   MCP_ENABLED: ${MCP_ENABLED:-}
-  MCP_WRITES: ${MCP_WRITES:-false}
+  MCP_WRITES: ${MCP_WRITES:-}
   MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-}
   MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
   A2A_ENABLED: ${A2A_ENABLED:-}
+  # URL publiée dans la carte A2A (production : https://<fqdn>/api, aucun défaut localhost)
   A2A_PUBLIC_URL: ${A2A_PUBLIC_URL:-}
-  A2A_TASK_TIMEOUT: ${A2A_TASK_TIMEOUT:-240}
-  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  A2A_TASK_TIMEOUT: ${A2A_TASK_TIMEOUT:-}
+  # jetons d'accès OAuth sur MCP / A2A, à côté des clés (vide = désactivé ; vide vaut absent côté API)
+  MCP_OAUTH_ISSUER: ${MCP_OAUTH_ISSUER:-}
+  MCP_OAUTH_AUDIENCE: ${MCP_OAUTH_AUDIENCE:-}
+  MCP_OAUTH_RESOURCE: ${MCP_OAUTH_RESOURCE:-}
+  MCP_OAUTH_SCOPES: ${MCP_OAUTH_SCOPES:-}
+  MCP_OAUTH_JWKS_URL: ${MCP_OAUTH_JWKS_URL:-}
+  MCP_OAUTH_EMAIL_CLAIMS: ${MCP_OAUTH_EMAIL_CLAIMS:-}
+  MCP_OAUTH_AUTHORIZATION_SERVERS: ${MCP_OAUTH_AUTHORIZATION_SERVERS:-}
+  A2A_OAUTH_RESOURCE: ${A2A_OAUTH_RESOURCE:-}
+  # Mêmes jetons sur l'API REST /api (Authorization: Bearer), désactivé par défaut ; ressource vide = MCP_OAUTH_RESOURCE sans /mcp
+  API_OAUTH_ENABLED: ${API_OAUTH_ENABLED:-false}
+  API_OAUTH_RESOURCE: ${API_OAUTH_RESOURCE:-}
+  THEME_ASSET_HOSTS: ${THEME_ASSET_HOSTS:-}
+  # « Nettoyer toute la base » (POST /api/admin/purge) : désactivé par défaut, ALLOW_PURGE=true pour l'autoriser
+  ALLOW_PURGE: ${ALLOW_PURGE:-false}
+  # ruban « nouvelle version » : lecture des étiquettes Docker Hub par l'API, désactivée par défaut
+  UPDATE_CHECK: ${UPDATE_CHECK:-false}
+  UPDATE_CHECK_NAMESPACE: ${UPDATE_CHECK_NAMESPACE:-}
+  UPDATE_CHECK_HOURS: ${UPDATE_CHECK_HOURS:-}
+  PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL obligatoire (https://<fqdn>)}
+  INSTANCE_FQDN: ${INSTANCE_FQDN:?INSTANCE_FQDN obligatoire}
+  WORKER_POLL_INTERVAL_S: ${WORKER_POLL_INTERVAL_S:-}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-}
+  TASK_LOCK_TIMEOUT_S: ${TASK_LOCK_TIMEOUT_S:-}
+  EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-}
+  REFERENTIAL_AUTOLOAD: ${REFERENTIAL_AUTOLOAD:-}
+  VECTOR_BACKEND: ${VECTOR_BACKEND:-neo4j}
+  QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+  QDRANT_API_KEY: ${QDRANT_API_KEY:-}
 
 services:
   neo4j:
-    image: neo4j:5.26.2-community
+    image: neo4j:5.26.2-community     # production : version figée
     environment:
       NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?NEO4J_PASSWORD obligatoire}
-      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP:-1536m}
-      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE:-1536m}
+      NEO4J_server_memory_heap_max__size: ${NEO4J_HEAP_MAX_SIZE:-1G}
+      NEO4J_server_memory_pagecache_size: ${NEO4J_PAGECACHE_SIZE:-512M}
       NEO4J_server_bolt_listen__address: 0.0.0.0:7687
       NEO4J_server_http_enabled: "false"
       NEO4J_PLUGINS: "[]"
@@ -80,10 +124,12 @@ services:
 
   cvmatcher-docproc:
     image: ${CVMATCHER_IMAGE_NAMESPACE:-acceliance}/cvmatcher-docproc:${TAG:-latest}
+    environment:
+      DOCPROC_MAX_MB: ${DOCPROC_MAX_MB:-25}
     networks: [docproc]              # réseau interne SANS sortie (ADR-10)
     read_only: true
     tmpfs: [/tmp]
-    cpus: ${OCR_CPUS:-4}
+    cpus: ${OCR_CPUS:-4}             # référence NF-04 : OCR < 10 s par page sur 4 vCPU
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4).status==200 else 1)"]
       interval: 30s
@@ -113,6 +159,7 @@ services:
     environment: *app-env
     volumes: [app-data:/data]
     depends_on:
+      neo4j: { condition: service_healthy }
       cvmatcher-api: { condition: service_healthy }
     networks: [backend, docproc]
     # le worker ne sert aucun port HTTP : sa santé est la fraîcheur du battement de cœur que sa boucle écrit à
@@ -128,9 +175,12 @@ services:
   cvmatcher-web:
     image: ${CVMATCHER_IMAGE_NAMESPACE:-acceliance}/cvmatcher-web:${TAG:-latest}
     environment:
-      AUTH_MODE: ${AUTH_MODE:-standalone}
+      AUTH_MODE: ${AUTH_MODE:-keycloak}
+      BREAKGLASS_LOGIN: ${BREAKGLASS_LOGIN:-false}
       THEME_ASSET_HOSTS: ${THEME_ASSET_HOSTS:-}
-      METRICS_ALLOW: ${METRICS_ALLOWED_IPS:-127.0.0.1}
+      METRICS_ALLOW: ${METRICS_ALLOW:-127.0.0.1}
+      # AUTH_MODE=keycloak : pages de connexion servies sous /auth
+      KEYCLOAK_UPSTREAM: http://keycloak:8080
     ports: ["127.0.0.1:8090:80"]     # seul port publié : Apache TLS devant
     depends_on:
       cvmatcher-api: { condition: service_healthy }
@@ -139,38 +189,126 @@ services:
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
 
+  # Identité (NF-10, L4-3) : toujours fédérée, profil federated ; AUTH_MODE=keycloak (défaut) ajoute le profil keycloak.
+  # oauth2-proxy termine l'OIDC ; l'edge contrôle chaque requête par auth_request et transmet l'identité.
   oauth2-proxy:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.7.1
     profiles: [federated]
     environment:
-      OAUTH2_PROXY_PROVIDER: ${OAUTH2_PROVIDER:-oidc}
-      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OAUTH2_OIDC_ISSUER_URL:-}
+      OAUTH2_PROXY_PROVIDER: ${OAUTH2_PROVIDER:-entra-id}
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${OAUTH2_ISSUER_URL:-}
       OAUTH2_PROXY_CLIENT_ID: ${OAUTH2_CLIENT_ID:-}
       OAUTH2_PROXY_CLIENT_SECRET: ${OAUTH2_CLIENT_SECRET:-}
       OAUTH2_PROXY_COOKIE_SECRET: ${OAUTH2_COOKIE_SECRET:-}
       OAUTH2_PROXY_EMAIL_DOMAINS: ${OAUTH2_ALLOWED_DOMAINS:-}
-      OAUTH2_PROXY_REDIRECT_URL: ${OAUTH2_REDIRECT_URL:-}
+      OAUTH2_PROXY_REDIRECT_URL: ${PUBLIC_URL:?PUBLIC_URL obligatoire (https://<fqdn>)}/oauth2/callback
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
       OAUTH2_PROXY_REVERSE_PROXY: "true"
       OAUTH2_PROXY_SET_XAUTHREQUEST: "true"
       OAUTH2_PROXY_COOKIE_SECURE: "true"
       OAUTH2_PROXY_COOKIE_SAMESITE: lax
       OAUTH2_PROXY_SCOPE: ${OAUTH2_SCOPE:-openid email profile}
+      # revendication portant les groupes de l'IdP (correspondance groupe → rôle, OIDC_GROUP_ROLES)
       OAUTH2_PROXY_OIDC_GROUPS_CLAIM: ${OAUTH2_GROUPS_CLAIM:-groups}
       OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      # AUTH_MODE=keycloak : le navigateur se connecte à l'URL publique, le conteneur échange le code et lit les clés
+      # dans le réseau interne (sans découverte)
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: ${OAUTH2_SKIP_OIDC_DISCOVERY:-false}
+      OAUTH2_PROXY_LOGIN_URL: ${OAUTH2_LOGIN_URL:-}
+      OAUTH2_PROXY_REDEEM_URL: ${OAUTH2_REDEEM_URL:-}
+      OAUTH2_PROXY_OIDC_JWKS_URL: ${OAUTH2_OIDC_JWKS_URL:-}
+      # comptes Keycloak créés sans « adresse vérifiée » : à n'activer que si l'annuaire est maîtrisé
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: ${OAUTH2_ALLOW_UNVERIFIED_EMAIL:-false}
     networks: [backend]
     <<: *hardening
 
+  # Keycloak — fournisseur d'identité embarqué quand il n'y a ni locataire Microsoft ni Google (AUTH_MODE=keycloak,
+  # profils federated + keycloak). Le realm `cvmatcher` (keycloak/realm-cvmatcher.json) est importé au premier
+  # démarrage. Pages de connexion publiques sous /auth (edge) ; console d'administration sur l'hôte seulement
+  # (tunnel SSH vers 127.0.0.1:8191/auth/admin). Sa base PostgreSQL est interne à Keycloak (comptes, sessions,
+  # authentificateurs), sauvegardée par pg_dump (backup-run.sh) : les données CVMatcher restent dans Neo4j.
+  keycloak-db:
+    image: postgres:16.6-alpine
+    profiles: [keycloak]
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+    volumes: [keycloak-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [keycloak]
+    logging: *logging
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-26.4.7}
+    profiles: [keycloak]
+    # keycloak/start.sh : retire l'administrateur d'amorçage une fois son mot de passe vidé, garde la connexion du
+    # realm master sur 127.0.0.1, crée le parcours browser-mfa et le compte de service de l'API (ADR-28)
+    entrypoint: ["/bin/bash", "/opt/cvmatcher/start.sh"]
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://keycloak-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+      # URL publique des pages de connexion = émetteur de tous les jetons (+ /realms/cvmatcher)
+      KC_HOSTNAME: ${PUBLIC_URL:?PUBLIC_URL obligatoire (https://<fqdn>)}/auth
+      KC_HOSTNAME_ADMIN: http://127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8191}/auth
+      # les conteneurs (oauth2-proxy, API) lisent jetons et clés à http://keycloak:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"                         # TLS terminé par Apache, puis l'edge
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_CACHE: local                   # un seul nœud : pas de découverte de grappe au démarrage
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}   # premiers démarrages seulement, puis le retirer
+      # compte de service de l'API (MFA par personne et obligatoire, pilotées par CVMatcher, ADR-28)
+      CVMATCHER_KEYCLOAK_SERVICE_SECRET: ${KEYCLOAK_SERVICE_CLIENT_SECRET:-}
+      CVMATCHER_KEYCLOAK_AIA_MAX_AGE: ${KEYCLOAK_AIA_MAX_AGE:-43200}
+      CVMATCHER_KEYCLOAK_MCP_REDIRECT_URIS: ${KEYCLOAK_MCP_REDIRECT_URIS:-https://chatgpt.com/connector_platform_oauth_redirect}
+      CVMATCHER_KEYCLOAK_DCR_TRUSTED_HOSTS: ${KEYCLOAK_DCR_TRUSTED_HOSTS:-}
+      # substitués dans le fichier de realm importé
+      CVMATCHER_PUBLIC_URL: ${PUBLIC_URL:?PUBLIC_URL obligatoire (https://<fqdn>)}
+      OAUTH2_CLIENT_SECRET: ${OAUTH2_CLIENT_SECRET:-}
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx768m
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - ./keycloak/realm-cvmatcher.json:/opt/keycloak/data/import/realm-cvmatcher.json:ro
+      - ./keycloak/start.sh:/opt/cvmatcher/start.sh:ro
+    ports: ["127.0.0.1:${KEYCLOAK_ADMIN_PORT:-8191}:8080"]   # console d'administration (tunnel SSH), jamais publique
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      keycloak-db: { condition: service_healthy }
+    networks: [backend, keycloak]
+    logging: *logging
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+
+  # Adaptateur vectoriel Qdrant (ADR-07, L2-6) : VECTOR_BACKEND=qdrant, profil vectors-qdrant.
   qdrant:
     image: qdrant/qdrant:v1.12.4
     profiles: [vectors-qdrant]
     environment:
-      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}   # obligatoire avec ce profil : contrôlé par lib/guards.ps1
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}   # obligatoire avec ce profil en production : contrôlé par lib/guards.ps1
     volumes: [qdrant-data:/qdrant/storage]
     networks: [backend]
     logging: *logging
     restart: unless-stopped
 
+  # Stockage objet S3 (ADR-23, L4-7) : FILE_STORE=s3, profil files-seaweedfs. Identités S3 en secret Docker
+  # (jamais les identités de développement de tools/seaweedfs-s3.json).
   seaweedfs:
     image: chrislusf/seaweedfs:3.80
     profiles: [files-seaweedfs]
@@ -181,6 +319,7 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  # Propre au kit : LLM local compatible OpenAI pour les clients sans sortie réseau IA (profil local-llm).
   local-llm:
     image: ollama/ollama:0.4.7
     profiles: [local-llm]
@@ -198,6 +337,7 @@ secrets:
 networks:
   backend: {}
   docproc: { internal: true }
+  keycloak: { internal: true }
 
 volumes:
   neo4j-data: {}
@@ -206,3 +346,4 @@ volumes:
   qdrant-data: {}
   seaweed-data: {}
   ollama-data: {}
+  keycloak-db: {}

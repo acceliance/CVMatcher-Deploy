@@ -2,7 +2,8 @@
 # Sauvegarde de l'instance (spec §4.3), lancée par le timer nocturne ou par scripts/backup-now.ps1.
 #  1. arrêt de l'API et du worker (les tâches en cours sont remises en file au redémarrage) ;
 #  2. dump Neo4j à froid (édition community : pas de sauvegarde à chaud) ;
-#  3. archives des volumes app-data, et qdrant-data / seaweed-data si les profils sont actifs ;
+#  3. archives des volumes app-data, et qdrant-data / seaweed-data si les profils sont actifs ; dump de la base
+#     Keycloak (comptes, authentificateurs MFA) si le profil keycloak est actif ;
 #  4. redémarrage, rétention locale, copie externe chiffrée (obligatoire en production, K-12).
 set -euo pipefail
 APP_DIR="${APP_DIR:-/opt/cvmatcher}"
@@ -36,6 +37,11 @@ for vol in app-data qdrant-data seaweed-data; do
     docker run --rm -v "${project}_${vol}:/v:ro" -v "$dest:/b" alpine:3.20 tar -C /v -czf "/b/${vol}.tgz" .
   fi
 done
+if [[ "$profiles" == *keycloak-db* ]]; then
+  # à chaud : pg_dump donne un instantané cohérent sans arrêter Keycloak
+  docker compose exec -T keycloak-db pg_dump -U keycloak -d keycloak -Fc > "$dest/keycloak.dump"
+  [ -s "$dest/keycloak.dump" ] || { echo "dump Keycloak vide : $dest/keycloak.dump" >&2; exit 1; }
+fi
 docker compose up -d neo4j
 docker compose up -d cvmatcher-api cvmatcher-worker
 trap - EXIT
