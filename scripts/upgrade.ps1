@@ -1,7 +1,8 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Mise à jour d'une instance (spec §4.2) : sauvegarde préalable, nouveau tag, pull, up -d (les migrations
+    Mise à jour d'une instance (spec §4.2) : sauvegarde préalable, nouveau tag, kit à jour (compose et scripts
+    de l'hôte), pull, up -d (les migrations
     Cypher sont jouées par l'API au démarrage, sous verrou), santé, ligne dans notes.md.
     -RotateDataKey : rotation de DATA_ENCRYPTION_KEY puis tâche secrets.reencrypt (§4.6).
     -VectorBackend qdrant|neo4j : bascule de l'index vectoriel (§4.5).
@@ -42,7 +43,7 @@ if ($PSBoundParameters.Count -eq 0) {
 Usage : ./scripts/upgrade.ps1 <fqdn> [options]
 
 Mise à jour d'une instance CVMatcher : sauvegarde préalable, application des changements dans
-config.app.env, redéploiement (config + app), contrôle de santé et trace dans notes.md.
+config.app.env, redéploiement (kit + config + app), contrôle de santé et trace dans notes.md.
 
 Paramètres :
   <fqdn>                       Nom de domaine de l'instance (obligatoire)
@@ -108,7 +109,9 @@ Confirm-Explicit "Mettre à jour $Fqdn : $($events -join ', ') ?"
 if ($PSCmdlet.ShouldProcess($Fqdn, $events -join ', ')) {
     if (-not $SkipBackup) { Invoke-Remote $hostCfg "sudo /usr/local/sbin/cvmatcher-backup" }
     [IO.File]::WriteAllText($appCfgPath, $text)
-    & "$PSScriptRoot/deploy.ps1" $Fqdn -Stage config, app -Recette:$Recette
+    # le kit est toujours recopié : un compose resté à une version antérieure lirait d'anciens noms de variables et
+    # ignorerait en silence la configuration (constat du 2026-12-03 : OAUTH2_OIDC_ISSUER_URL, oauth2-proxy en boucle)
+    & "$PSScriptRoot/deploy.ps1" $Fqdn -Stage kit, config, app -Recette:$Recette
     if ($RotateDataKey) { Write-Host "lancer Administration ▸ Maintenance ▸ Rechiffrement des secrets, puis retirer DATA_ENCRYPTION_KEY_PREVIOUS" }
     if ($VectorBackend -eq "qdrant") { Write-Host "lancer la reconstruction de l'index (vector.rebuild) et vérifier les comptages (§4.5)" }
     Add-NoteLine $Fqdn ("Mise à jour : " + ($events -join ', '))

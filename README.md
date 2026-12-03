@@ -366,7 +366,7 @@ Ouvrez `https://cv.client.fr` :
 
 | Besoin | Commande |
 |---|---|
-| Nouvelle version | `./scripts/upgrade.ps1 <fqdn> -Tag latest` (retélécharge les dernières images ; ou `-Tag <version>`), sauvegarde préalable, migrations au démarrage |
+| Nouvelle version | `./scripts/upgrade.ps1 <fqdn> -Tag latest` (retélécharge les dernières images ; ou `-Tag <version>`), sauvegarde préalable, kit recopié, migrations au démarrage |
 | Nouvelle version, sans fiche d'instance | `./kit/update.ps1 <utilisateur>@<hôte>` (retélécharge les images du tag courant ; `-Tag <version>` pour en changer, `-Prune` pour nettoyer les anciennes images), sauvegarde préalable |
 | Rotation de la clé de chiffrement | `./scripts/upgrade.ps1 <fqdn> -RotateDataKey`, puis Administration ▸ Maintenance ▸ Rechiffrement |
 | Sauvegarde immédiate | `./scripts/backup-now.ps1 <fqdn>` (la sauvegarde nocturne est installée par le provisioning) |
