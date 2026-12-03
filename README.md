@@ -394,8 +394,11 @@ applique le rôle de ce compte. Les clés existantes continuent de fonctionner, 
    En `AUTH_MODE=office365`, `./scripts/register-entra-mcp.ps1 <fqdn> -Tenant <domaine>` fait les étapes 1 et 2 :
    inscription distincte de celle de la connexion web (« CVMatcher <fqdn> MCP »), portée `mcp.access`, jetons v2,
    redirections de Claude (`https://claude.ai/api/mcp/auth_callback`), variables `MCP_OAUTH_*` écrites, dont
-   `MCP_OAUTH_CLIENT_ID` et `MCP_OAUTH_CLIENT_SECRET` : la page **Mon compte** présente à chaque personne les URL MCP,
-   l'ID client et le secret (révélé à la demande, journalisé), à recopier dans son connecteur. `-WhatIf` simule.
+   `MCP_OAUTH_CLIENT_ID`, `MCP_OAUTH_CLIENT_SECRET` et `MCP_OAUTH_FACADE=true`. Avec la **façade**, CVMatcher annonce son
+   propre serveur d'autorisation (inscription dynamique, PKCE), relaie vers Entra et ajoute le secret côté serveur :
+   chaque personne colle seulement l'URL MCP (affichée dans **Mon compte**) dans Claude ou ChatGPT. Sans façade, Mon
+   compte présente l'ID client et le secret (révélé à la demande, journalisé) à saisir dans les paramètres avancés.
+   `-WhatIf` simule.
 4. Vérifiez : `https://<fqdn>/.well-known/oauth-protected-resource/api/mcp` renvoie l'émetteur, et
    Administration ▸ MCP / A2A affiche la carte « Jetons d'accès OAuth » (lecture seule).
 

@@ -82,6 +82,9 @@ x-app-env: &app-env
   # client OAuth des connecteurs, affiché dans Mon compte (le secret à la demande, journalisé)
   MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-}
   MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET:-}
+  # façade de serveur d'autorisation devant Entra (inscription dynamique, PKCE, secret côté serveur) : URL seule
+  MCP_OAUTH_FACADE: ${MCP_OAUTH_FACADE:-false}
+  MCP_OAUTH_REDIRECT_URIS: ${MCP_OAUTH_REDIRECT_URIS:-}
   A2A_OAUTH_RESOURCE: ${A2A_OAUTH_RESOURCE:-}
   # Mêmes jetons sur l'API REST /api (Authorization: Bearer), désactivé par défaut ; ressource vide = MCP_OAUTH_RESOURCE sans /mcp
   API_OAUTH_ENABLED: ${API_OAUTH_ENABLED:-false}

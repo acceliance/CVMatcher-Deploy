@@ -11,7 +11,7 @@
       1. connexion au tenant (az login si nécessaire) ;
       2. inscription « CVMatcher <fqdn> MCP » créée ou reprise (idempotent) : mono-tenant, URI d'application
          api://<app-id>, jetons d'accès v2, portée déléguée mcp.access, redirections des clients MCP
-         (claude.ai / claude.com par défaut), revendication facultative email dans le jeton d'accès ;
+         (claude.ai, claude.com et chatgpt.com par défaut), revendication facultative email dans le jeton d'accès ;
       3. principal de service créé s'il manque ;
       4. nouveau secret client (sauf -NoSecret), jamais affiché ;
       5. écriture des variables MCP_OAUTH_* dans config.app.env, dont MCP_OAUTH_CLIENT_ID et MCP_OAUTH_CLIENT_SECRET
@@ -29,7 +29,8 @@ param(
     [string]$Tenant = "",
     [string]$DisplayName = "",
     #: URL de retour OAuth des clients MCP autorisés (ajoutées à celles déjà présentes)
-    [string[]]$RedirectUris = @("https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"),
+    [string[]]$RedirectUris = @("https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback",
+        "https://chatgpt.com/connector_platform_oauth_redirect"),
     [ValidateRange(1, 2)] [int]$SecretYears = 2,
     #: ne crée pas de secret client (inscription reprise dont le secret est déjà distribué)
     [switch]$NoSecret
@@ -183,6 +184,8 @@ $values = @{
     MCP_OAUTH_RESOURCE = $resource
     MCP_OAUTH_SCOPES   = "api://$appId/$ScopeName"
     MCP_OAUTH_CLIENT_ID = $appId
+    # façade : Claude, ChatGPT… s'inscrivent seuls, le secret reste sur le serveur ; l'URL MCP suffit
+    MCP_OAUTH_FACADE   = "true"
 }
 if ($secret) { $values.MCP_OAUTH_CLIENT_SECRET = $secret }
 if ($PSCmdlet.ShouldProcess($appCfgPath, "écriture de $($values.Keys -join ', ')")) {
@@ -197,7 +200,7 @@ if ($PSCmdlet.ShouldProcess($appCfgPath, "écriture de $($values.Keys -join ', '
     Write-Host "     « Accorder le consentement administrateur » si le tenant interdit le consentement des utilisateurs ;"
     Write-Host "  2. ./scripts/deploy.ps1 $Fqdn -Stage config,app"
     Write-Host "  3. vérifier https://$Fqdn/.well-known/oauth-protected-resource/api/mcp (émetteur $issuer) ;"
-    Write-Host "  4. chaque personne trouve l'URL, l'ID client et le secret dans CVMatcher ▸ Mon compte."
+    Write-Host "  4. chaque personne colle l'URL MCP (CVMatcher ▸ Mon compte) dans Claude ou ChatGPT, sans paramètre avancé."
 } else {
     Write-Host "simulation terminée : rien n'a été modifié"
 }
