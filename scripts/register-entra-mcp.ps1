@@ -28,7 +28,8 @@ param(
     #: identifiant ou domaine du tenant (ex. client.fr) ; vide = tenant de la session az en cours
     [string]$Tenant = "",
     [string]$DisplayName = "",
-    #: URL de retour OAuth des clients MCP autorisés (ajoutées à celles déjà présentes)
+    #: URL de retour OAuth supplémentaires (ajoutées à celles déjà présentes) ; celle de la façade
+    #: (https://<fqdn>/api/mcp/oauth/callback) est toujours ajoutée : ChatGPT change d'URL à chaque connecteur
     [string[]]$RedirectUris = @("https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback",
         "https://chatgpt.com/connector_platform_oauth_redirect"),
     [ValidateRange(1, 2)] [int]$SecretYears = 2,
@@ -82,6 +83,7 @@ if ($appCfg.PUBLIC_URL -ne "https://$Fqdn") { Fail "PUBLIC_URL doit valoir https
 if ($appCfg.MCP_ENABLED -ne "true") { Warn "MCP_ENABLED n'est pas à true : l'endpoint MCP restera fermé" }
 if (-not $DisplayName) { $DisplayName = "CVMatcher $Fqdn MCP" }
 $resource = "https://$Fqdn/api/mcp"
+$RedirectUris = @("https://$Fqdn/api/mcp/oauth/callback") + $RedirectUris
 
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     Fail "Azure CLI absent : https://learn.microsoft.com/cli/azure/install-azure-cli-windows"
