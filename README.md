@@ -408,6 +408,65 @@ l'interface (pseudonymisée pour `visitor`). Ces données partent vers le fourni
 inscrivez ce transfert au **registre de traitement** avant d'activer OAuth. La fonction exige des **images construites depuis
 une version de l'application qui prend en charge OAuth** : avec des images antérieures, ces variables sont ignorées.
 
+**Ce que chaque rôle peut faire par MCP et A2A.** Un agent n'a jamais plus de droits que le rôle de sa clé ou du
+compte connecté ; le `visitor` ne dispose d'aucune écriture.
+
+<!-- matrice-agents:debut -->
+<!-- généré par `python -m cvmatcher.interop.matrix` depuis le code : ne pas modifier à la main -->
+
+**Outils MCP de lecture** (21) : `/api/mcp` et `/api/mcp/rw`.
+
+| Outil | Capacité | `administrator` | `steward` | `recruiter` | `business_manager` | `visitor` | Remarques |
+|---|---|---|---|---|---|---|---|
+| `ask_cvmatcher` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ | appel LLM (coût journalisé) |
+| `count_cvs` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `count_job_postings` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_competence` | `referential.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_cv` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_cv_evaluation` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_cv_submission` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_job_posting` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_matching_run` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_referential` | `referential.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_scoring` | `scoring.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_shortlist` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `get_task` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `list_cv_shortlists` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `list_job_postings` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `list_matching_runs` | `job.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `list_scorings` | `scoring.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `match_cvs_for_posting` | `matching.run` | ✓ | – | ✓ | ✓ | – |  |
+| `match_postings_for_cv` | `matching.run` | ✓ | – | ✓ | ✓ | – |  |
+| `search_cvs` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `search_referential` | `referential.read` | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+
+**Outils MCP d'écriture** (8) : `/api/mcp/rw` seulement, ouvert si `MCP_WRITES=true` et si la licence l'autorise ; clé d'agent de portée `write` (un jeton OAuth la porte, le rôle du compte décide).
+
+| Outil | Capacité | `administrator` | `steward` | `recruiter` | `business_manager` | `visitor` | Remarques |
+|---|---|---|---|---|---|---|---|
+| `add_to_shortlist` | `scoring.run` | ✓ | – | ✓ | ✓ | – |  |
+| `create_job_posting_from_text` | `job.import` | ✓ | – | ✓ | ✓ | – | appel LLM (coût journalisé) |
+| `evaluate_cv` | `evaluation.run` | ✓ | – | ✓ | ✓ | – | appel LLM (coût journalisé) |
+| `propose_competence` | `referential.write` ou `cv.import` ou `job.import` | ✓ | ✓ | ✓ | ✓ | – |  |
+| `request_deep_matching` | `matching.run` | ✓ | – | ✓ | ✓ | – | appel LLM (coût journalisé) |
+| `request_scoring` | `scoring.run` | ✓ | – | ✓ | ✓ | – | appel LLM (coût journalisé) |
+| `submit_cv` | `cv.import` | ✓ | – | ✓ | – | – | appel LLM (coût journalisé) |
+| `update_cv_linkedin` | `cv.validate` | ✓ | – | ✓ | – | – | portée `pii.read` en plus |
+
+**Skills A2A** (6) : `/api/a2a`, portée `a2a`.
+
+| Skill | Capacité | `administrator` | `steward` | `recruiter` | `business_manager` | `visitor` | Remarques |
+|---|---|---|---|---|---|---|---|
+| `ask_cvmatcher` | `cv.read` | ✓ | ✓ | ✓ | ✓ | ✓ | appel LLM (coût journalisé) |
+| `check_eligibility` | `matching.run` | ✓ | – | ✓ | ✓ | – |  |
+| `deep_match` | `matching.run` | ✓ | – | ✓ | ✓ | – | crée une tâche ou un document ; appel LLM (coût journalisé) |
+| `generate_report` | `docx.generate` | ✓ | – | ✓ | ✓ | – | crée une tâche ou un document |
+| `match_candidates` | `matching.run` | ✓ | – | ✓ | ✓ | – |  |
+| `score_candidate` | `scoring.run` | ✓ | – | ✓ | ✓ | – | crée une tâche ou un document ; appel LLM (coût journalisé) |
+
+Rôle : celui de la clé d'agent, ou celui du compte de la personne connectée par OAuth. Un outil refusé au rôle n'est pas annoncé (`tools/list`) et son appel direct rend `FORBIDDEN`. Identité des candidats : en clair seulement si le rôle a `cv.read.pii` (tous sauf `visitor`) et, pour une clé d'agent, la portée `pii.read` ; sinon pseudonymisée. Aucun outil n'est ouvert hors de cette matrice (EF-174, EF-180).
+<!-- matrice-agents:fin -->
+
 **API REST.** Avec `API_OAUTH_ENABLED=true`, les mêmes jetons sont acceptés sur `/api` (`Authorization: Bearer`) :
 un script ou une intégration agit exactement comme la personne dans l'interface, avec son rôle. Métadonnées :
 `https://<fqdn>/.well-known/oauth-protected-resource/api`.
