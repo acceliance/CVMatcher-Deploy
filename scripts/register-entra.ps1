@@ -16,14 +16,14 @@
       5. écriture des trois variables dans config.app.env (fins de ligne LF conservées) et ligne datée dans notes.md.
     Le secret doit aussi être reporté dans le coffre : config.app.env n'est jamais versionné.
 .EXAMPLE
-    ./scripts/register-entra.ps1 cvmatcher.acceliance.fr -Tenant acceliance.fr
+    ./scripts/register-entra.ps1 cv.client.fr -Tenant client.fr
 .EXAMPLE
-    ./scripts/register-entra.ps1 cvmatcher.acceliance.fr -Tenant acceliance.fr -WhatIf
+    ./scripts/register-entra.ps1 cv.client.fr -Tenant client.fr -WhatIf
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)] [string]$Fqdn,
-    #: identifiant ou domaine du tenant (ex. acceliance.fr) ; vide = tenant de la session az en cours
+    #: identifiant ou domaine du tenant (ex. client.fr) ; vide = tenant de la session az en cours
     [string]$Tenant = "",
     [string]$DisplayName = "",
     [ValidateRange(1, 2)] [int]$SecretYears = 2,
