@@ -79,6 +79,9 @@ x-app-env: &app-env
   MCP_OAUTH_JWKS_URL: ${MCP_OAUTH_JWKS_URL:-}
   MCP_OAUTH_EMAIL_CLAIMS: ${MCP_OAUTH_EMAIL_CLAIMS:-}
   MCP_OAUTH_AUTHORIZATION_SERVERS: ${MCP_OAUTH_AUTHORIZATION_SERVERS:-}
+  # client OAuth des connecteurs, affiché dans Mon compte (le secret à la demande, journalisé)
+  MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-}
+  MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET:-}
   A2A_OAUTH_RESOURCE: ${A2A_OAUTH_RESOURCE:-}
   # Mêmes jetons sur l'API REST /api (Authorization: Bearer), désactivé par défaut ; ressource vide = MCP_OAUTH_RESOURCE sans /mcp
   API_OAUTH_ENABLED: ${API_OAUTH_ENABLED:-false}
